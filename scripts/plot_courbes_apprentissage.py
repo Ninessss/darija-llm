@@ -33,7 +33,7 @@ ORDRE = [  # (motif dans le nom du modèle, emplacement de couleur) ; le premier
     ("xlm-roberta", 2),
     ("darijabert", 3),
     ("dziribert", 4),
-    ("bert-base-multilingual", 6),
+    ("tfidf", 6),
 ]
 TEXTE, TEXTE_2, GRILLE = "#191919", "#666666", "#e6e6e6"
 
@@ -63,6 +63,8 @@ def couleur(modele, deja):
 def nom_affiche(modele, noms):
     if modele in noms:
         return noms[modele]
+    if modele == "tfidf-logreg":
+        return "TF-IDF + régression logistique"
     if modele.startswith("minigpt-scratch:"):
         return "Mini-GPT sans pré-entraînement"
     if modele.startswith("minigpt:"):
@@ -166,10 +168,11 @@ if __name__ == "__main__":
         full = d[d["train_fraction"] == d["train_fraction"].max()].iloc[0]
         lignes.append({
             "modèle": nom_affiche(m, noms),
-            "paramètres (M)": round(r["n_params"] / 1e6, 1),
+            "paramètres (M)": round(r["n_params"] / 1e6, 2),
             "tokens par phrase": r["tokens_par_phrase"],
-            "GFLOPs inférence par phrase": round(r["flops_inference_par_phrase"] / 1e9, 2),
-            f"accuracy ({full['n_train']} phrases)": f"{full['acc']:.3f} ± {full['acc_std']:.3f}",
+            "GFLOPs inférence par phrase": float(f"{r['flops_inference_par_phrase'] / 1e9:.3g}"),
+            "phrases (fraction max)": int(full["n_train"]),
+            "accuracy (fraction max)": f"{full['acc']:.3f} ± {full['acc_std']:.3f}",
             f"phrases pour atteindre {a.cible}": premier_atteignant(d, "n_train", a.cible),
             f"FLOPs pour atteindre {a.cible}": premier_atteignant(d, "flops", a.cible),
             "seeds": int(d["n_seeds"].min()),
