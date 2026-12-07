@@ -46,6 +46,7 @@ def lire_args():
     p.add_argument("--cible", type=float, default=0.75, help="accuracy cible pour le tableau de synthèse")
     p.add_argument("--noms", nargs="*", default=[], help='noms lisibles : "modele=Nom affiché"')
     p.add_argument("--garder_tests", action="store_true", help="garder aussi les runs faits avec --max_eval")
+    p.add_argument("--task", default="did_madar", help="tâche à tracer (did_madar, sentiment_arabizi)")
     return p.parse_args()
 
 
@@ -72,7 +73,9 @@ def nom_affiche(modele, noms):
     return modele.split("/")[-1]
 
 
-def preparer(df, garder_tests):
+def preparer(df, garder_tests, task="did_madar"):
+    if "task" in df.columns:
+        df = df[df["task"].fillna("did_madar") == task]
     if "max_eval" in df.columns and not garder_tests:
         df = df[df["max_eval"].isna() | (df["max_eval"].astype(str).str.strip() == "")]
     # meilleur learning rate selon la VALIDATION, pour chaque (modèle, fraction, seed)
@@ -89,7 +92,7 @@ def preparer(df, garder_tests):
 def style_axes(ax, titre, xlabel):
     ax.set_title(titre, loc="left", fontsize=13, color=TEXTE, pad=12)
     ax.set_xlabel(xlabel, color=TEXTE_2)
-    ax.set_ylabel("Accuracy sur le test (792 phrases)", color=TEXTE_2)
+    ax.set_ylabel("Accuracy sur le test", color=TEXTE_2)
     ax.set_xscale("log")
     ax.grid(True, which="major", color=GRILLE, linewidth=0.8)
     ax.set_axisbelow(True)
@@ -100,7 +103,7 @@ def style_axes(ax, titre, xlabel):
     ax.tick_params(colors=TEXTE_2)
 
 
-def tracer(agg, x, xlabel, titre, chemin, couleurs, noms, tfidf):
+def tracer(agg, x, xlabel, titre, chemin, couleurs, noms, tfidf, n_classes=4):
     fig, ax = plt.subplots(figsize=(9, 5.5))
     modeles = list(agg["model"].unique())
     for m in modeles:
@@ -109,8 +112,9 @@ def tracer(agg, x, xlabel, titre, chemin, couleurs, noms, tfidf):
         ax.fill_between(d[x], d["acc"] - d["acc_std"], d["acc"] + d["acc_std"], color=c, alpha=0.15, linewidth=0)
         ax.plot(d[x], d["acc"], color=c, linewidth=2, marker="o", markersize=7,
                 markeredgecolor="white", markeredgewidth=1.5, label=nom_affiche(m, noms))
-    ax.axhline(0.25, color="#999999", linestyle=":", linewidth=1.2)
-    ax.annotate("hasard (4 classes)", (1, 0.25), xycoords=("axes fraction", "data"), xytext=(-4, 4),
+    hasard = 1 / n_classes
+    ax.axhline(hasard, color="#999999", linestyle=":", linewidth=1.2)
+    ax.annotate(f"hasard ({n_classes} classes)", (1, hasard), xycoords=("axes fraction", "data"), xytext=(-4, 4),
                 textcoords="offset points", ha="right", fontsize=9, color=TEXTE_2)
     if tfidf is not None:
         ax.axhline(tfidf, color="#666666", linestyle="--", linewidth=1.2)
@@ -145,7 +149,7 @@ if __name__ == "__main__":
     a = lire_args()
     noms = dict(n.split("=", 1) for n in a.noms)
     df = pd.concat([pd.read_csv(c) for c in a.csv], ignore_index=True)
-    best, agg = preparer(df, a.garder_tests)
+    best, agg = preparer(df, a.garder_tests, a.task)
     if agg.empty:
         raise SystemExit("Aucun run complet dans le CSV (les runs --max_eval sont ignorés ; --garder_tests pour les voir).")
     os.makedirs(a.outdir, exist_ok=True)
@@ -154,12 +158,13 @@ if __name__ == "__main__":
     for m in agg["model"].unique():
         couleurs[m] = couleur(m, couleurs)
 
+    nc = 2 if a.task == "sentiment_arabizi" else 4
     tracer(agg, "n_train", "Phrases d'entraînement (échelle log)",
            "Accuracy en fonction de la quantité de données de fine-tuning",
-           os.path.join(a.outdir, "exp5_accuracy_vs_donnees.png"), couleurs, noms, a.tfidf)
+           os.path.join(a.outdir, f"exp5_{a.task}_accuracy_vs_donnees.png"), couleurs, noms, a.tfidf, nc)
     tracer(agg, "flops", "FLOPs d'entraînement (échelle log)",
            "Accuracy en fonction du calcul de fine-tuning",
-           os.path.join(a.outdir, "exp5_accuracy_vs_flops.png"), couleurs, noms, a.tfidf)
+           os.path.join(a.outdir, f"exp5_{a.task}_accuracy_vs_flops.png"), couleurs, noms, a.tfidf, nc)
 
     lignes = []
     for m in agg["model"].unique():
@@ -178,7 +183,7 @@ if __name__ == "__main__":
             "seeds": int(d["n_seeds"].min()),
         })
     synth = pd.DataFrame(lignes)
-    chemin = os.path.join(a.outdir, "exp5_synthese.csv")
+    chemin = os.path.join(a.outdir, f"exp5_{a.task}_synthese.csv")
     synth.to_csv(chemin, index=False)
     print("Tableau :", chemin)
     print(synth.to_string(index=False))
