@@ -48,7 +48,19 @@ import torch
 import torch.nn.functional as F
 from torch.utils.data import DataLoader
 from torch.utils.flop_counter import FlopCounterMode
-from sklearn.metrics import accuracy_score, f1_score
+try:
+    from sklearn.metrics import accuracy_score, f1_score
+except ImportError:   # machine sans scikit-learn (R9700) : mêmes calculs en numpy
+    def accuracy_score(y, p):
+        return float(np.mean(np.asarray(y) == np.asarray(p)))
+
+    def f1_score(y, p, average="macro"):
+        y, p = np.asarray(y), np.asarray(p)
+        scores = []
+        for c in np.unique(np.concatenate([y, p])):
+            tp = np.sum((p == c) & (y == c)); fp = np.sum((p == c) & (y != c)); fn = np.sum((p != c) & (y == c))
+            scores.append(0.0 if tp == 0 else 2 * tp / (2 * tp + fp + fn))
+        return float(np.mean(scores))
 
 CLASSES = ["DZ", "MA", "TN", "MSA"]
 LAB2ID = {c: i for i, c in enumerate(CLASSES)}
@@ -249,6 +261,7 @@ def entrainer(model, train_loader, val_loader, lr, epochs, patience, device, min
     epochs = max(epochs, math.ceil(min_steps / len(train_loader)))
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=0.01)
     best_acc, best_ep, best_state, sans_progres, n_tokens = -1, 0, None, 0, 0
+    n_pas = 0
     for ep in range(1, epochs + 1):
         model.train()
         for ids, mask, y in train_loader:
@@ -259,6 +272,7 @@ def entrainer(model, train_loader, val_loader, lr, epochs, patience, device, min
             torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
             n_tokens += ids.numel()
+            n_pas += 1
         acc, _ = evaluer(model, val_loader, device)
         print(f"    epoch {ep} : accuracy validation {acc:.3f}", flush=True)
         if acc > best_acc:
@@ -266,7 +280,7 @@ def entrainer(model, train_loader, val_loader, lr, epochs, patience, device, min
             best_state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}
         else:
             sans_progres += 1
-            if sans_progres >= patience:
+            if sans_progres >= patience and n_pas >= min_steps:   # jamais avant min_steps pas
                 break
     model.load_state_dict(best_state)
     return best_acc, best_ep, n_tokens
