@@ -23,7 +23,8 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import accuracy_score, f1_score
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from finetune_classif import CLASSES, charger_madar, commit_git, ecrire_ligne, tirer_fraction  # noqa: E402
+from finetune_classif import (CLASSES, charger_madar, cle_run, commit_git, ecrire_ligne,  # noqa: E402
+                              runs_deja_faits, tirer_fraction)
 
 
 def lire_args():
@@ -42,8 +43,12 @@ if __name__ == "__main__":
     a = lire_args()
     train, val, test = charger_madar(a.data, a.text_col, a.label_col)
     commit = commit_git()
+    deja = runs_deja_faits(a.out)     # reprise : on saute les runs déjà dans le CSV
     for f in a.fractions:
         for s in a.seeds:
+            Cs = [C for C in a.Cs if cle_run("tfidf-logreg", f, s, C) not in deja]
+            if not Cs:
+                continue
             idx = tirer_fraction(train[1], f, s)
             Xtr_txt = [train[0][i] for i in idx]
             ytr = [train[1][i] for i in idx]
@@ -51,7 +56,7 @@ if __name__ == "__main__":
             Xtr = vec.fit_transform(Xtr_txt)
             Xva, Xte = vec.transform(val[0]), vec.transform(test[0])
             nnz_par_phrase = Xte.nnz / Xte.shape[0]
-            for C in a.Cs:
+            for C in Cs:
                 t0 = time.time()
                 clf = LogisticRegression(C=C, max_iter=2000, random_state=s)
                 clf.fit(Xtr, ytr)

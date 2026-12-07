@@ -24,6 +24,20 @@ Sortie : une ligne par run (modèle x fraction x seed x learning rate) ajoutée 
 (results/finetune_results.csv par défaut). Pour chaque (modèle, fraction, seed), on garde ensuite
 le learning rate qui a la meilleure accuracy de VALIDATION ; le test n'est jamais utilisé pour choisir.
 Aucune phrase de MADAR n'est affichée ni écrite (licence : recherche interne).
+
+Reprise après une coupure : les runs déjà présents dans --out (même modèle, fraction, seed et lr)
+sont sautés. On peut donc relancer exactement la même commande sans perdre ni dupliquer de lignes.
+
+GPU sur srv-fisati : toujours lancer avec
+    CUDA_DEVICE_ORDER=PCI_BUS_ID CUDA_VISIBLE_DEVICES=1 python -u scripts/finetune_classif.py ...
+(le script ne voit alors que le GPU 1 ; la M40 n'est pas à nous). Voir scripts/run_finetune_all.sh.
+
+FLOPs : mesurés avec FlopCounterMode sur un batch réel, puis ramenés au token et multipliés par le
+nombre de tokens traités. C'est une approximation : le coût de l'attention croît avec la longueur
+des phrases, qui varie d'un batch à l'autre (à préciser dans le rapport).
+
+Learning rates : --lrs s'applique à tous les modèles d'une même commande ; lancer le mini-GPT et
+les modèles Hugging Face dans des commandes séparées (grilles différentes).
 """
 import argparse, hashlib, math, os, subprocess, sys, time
 from types import SimpleNamespace
@@ -115,18 +129,20 @@ class MiniGPTPourClassif(torch.nn.Module):
 
 
 def charger_tokenizer(nom):
-    """Renvoie (tokenizer, id de remplissage, ajouter les tokens spéciaux ?)."""
+    """Renvoie (tokenizer, id de remplissage, ajouter les tokens spéciaux ?, longueur max du modèle)."""
     if est_minigpt(nom):
         from src.minigpt import load_tokenizer
         ckpt = torch.load(nom.split(":", 1)[1], map_location="cpu", weights_only=True)
         tok, eos = load_tokenizer(ckpt["tokenizer"])
         pad = tok.pad_token_id if tok.pad_token_id is not None else 0
-        return tok, pad, False          # comme scripts/finetune_did.py : pas de tokens spéciaux
+        # comme scripts/finetune_did.py : pas de tokens spéciaux ; jamais plus long que block_size
+        return tok, pad, False, int(ckpt["config"].get("block_size", 256))
     from transformers import AutoTokenizer
     tok = AutoTokenizer.from_pretrained(nom)
     if tok.pad_token is None:           # GPT-2 n'a pas de token de remplissage
         tok.pad_token = tok.eos_token
-    return tok, tok.pad_token_id, True
+    lmax = tok.model_max_length if tok.model_max_length and tok.model_max_length < 100_000 else 512
+    return tok, tok.pad_token_id, True, int(lmax)
 
 
 def charger_modele(nom, pad_id):
@@ -241,9 +257,24 @@ def ecrire_ligne(ligne, chemin):
     pd.DataFrame([ligne]).to_csv(chemin, mode="a", header=not os.path.exists(chemin), index=False)
 
 
+def runs_deja_faits(chemin):
+    """Clés (modèle, fraction, seed, lr) des runs complets déjà écrits dans le CSV."""
+    if not os.path.exists(chemin):
+        return set()
+    df = pd.read_csv(chemin)
+    if "max_eval" in df.columns:        # les tests rapides ne comptent pas
+        df = df[df["max_eval"].isna()]
+    return {cle_run(m, f, s, lr) for m, f, s, lr in zip(df["model"], df["train_fraction"], df["seed"], df["lr"])}
+
+
+def cle_run(modele, fraction, seed, lr):
+    return (str(modele), round(float(fraction), 6), int(seed), float(f"{float(lr):.6g}"))
+
+
 def commit_git():
     try:
-        return subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], text=True).strip()
+        return subprocess.check_output(["git", "-C", REPO, "rev-parse", "--short", "HEAD"], text=True,
+                                       stderr=subprocess.DEVNULL).strip()
     except Exception:
         return "inconnu"
 
@@ -270,21 +301,32 @@ if __name__ == "__main__":
         test = tuple([x[i] for i in it] for x in test)
         print(f"Test rapide : {len(iv)} phrases de validation, {len(it)} de test")
 
+    deja = set() if args.max_eval else runs_deja_faits(args.out)
+    if deja:
+        print(f"Reprise : {len(deja)} runs déjà présents dans {args.out} seront sautés")
+
     for nom in args.models:
         print(f"\n===== Modèle : {nom} =====", flush=True)
-        tok, pad_id, speciaux = charger_tokenizer(nom)
-        tokens_par_phrase = float(np.mean([len(x) for x in tokeniser(tok, test[0], args.max_len, speciaux)]))
+        tok, pad_id, speciaux, lmax = charger_tokenizer(nom)
+        max_len = min(args.max_len, lmax)
+        if max_len < args.max_len:
+            print(f"max_len ramené à {max_len} (limite du modèle)")
+        tokens_par_phrase = float(np.mean([len(x) for x in tokeniser(tok, test[0], max_len, speciaux)]))
         print(f"Tokens par phrase (test) : {tokens_par_phrase:.1f}")
-        val_loader = faire_loader(tok, pad_id, speciaux, val[0], val[1], 64, args.max_len, False)
-        test_loader = faire_loader(tok, pad_id, speciaux, test[0], test[1], 64, args.max_len, False)
+        val_loader = faire_loader(tok, pad_id, speciaux, val[0], val[1], 64, max_len, False)
+        test_loader = faire_loader(tok, pad_id, speciaux, test[0], test[1], 64, max_len, False)
         flops_train_tok = flops_inf_tok = None
 
         for f in args.fractions:
             for s in args.seeds:
+                lrs = [lr for lr in args.lrs if cle_run(nom, f, s, lr) not in deja]
+                if not lrs:
+                    print(f"  fraction {f}, seed {s} : déjà fait, on passe", flush=True)
+                    continue
                 idx = tirer_fraction(train[1], f, s)
                 train_loader = faire_loader(tok, pad_id, speciaux, [train[0][i] for i in idx],
-                                            [train[1][i] for i in idx], args.batch_size, args.max_len, True, s)
-                for lr in args.lrs:
+                                            [train[1][i] for i in idx], args.batch_size, max_len, True, s)
+                for lr in lrs:
                     print(f"  fraction {f}, seed {s}, lr {lr} ({len(idx)} phrases)", flush=True)
                     torch.manual_seed(s)
                     model = charger_modele(nom, pad_id).to(device)
