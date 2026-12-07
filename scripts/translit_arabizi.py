@@ -27,6 +27,7 @@ prédictions détaillées dans runs/translit/ (hors Git).
 
 import argparse
 import hashlib
+import math
 import os
 import re
 import subprocess
@@ -204,8 +205,18 @@ class Wrapped:
             out.append(nxt)
             if "\n" in self.tok.decode(out[-1:]):
                 break
+            if len(out) % 8 == 0 and len(self.tok.decode(out)) > 1.5 * len(src) + 10:
+                break                                   # sortie déjà bien plus longue que l'entrée : on coupe
         self.model.train()
         return normalize(self.tok.decode(out, skip_special_tokens=True))
+
+
+def lr_cosine(step, total, base, warmup=0.05, floor=0.1):
+    w = max(1, int(warmup * total))
+    if step < w:
+        return base * (step + 1) / w
+    t = (step - w) / max(1, total - w)
+    return base * (floor + (1 - floor) * 0.5 * (1 + math.cos(math.pi * min(1.0, t))))
 
 
 def batches(pairs, batch, rng, pad):
@@ -269,9 +280,12 @@ def train(a):
                     pairs = [w.encode_pair(s, t, a.max_len) for s, t in zip(tr.src, tr.tgt)]
                     n_tok = sum(len(s) for s, _ in pairs)
                     opt = torch.optim.AdamW(w.model.parameters(), lr=lr, weight_decay=0.01)
+                    steps_ep = math.ceil(len(pairs) / a.batch)
+                    epochs = max(a.epochs, math.ceil(a.min_steps / steps_ep))   # petites fractions : assez de pas
+                    total, n_pas = epochs * steps_ep, 0
                     best, best_state, best_ep, bad, t0 = 9.9, None, 0, 0, time.time()
                     print(f"\n=== {spec} | fraction {frac} ({len(pairs):,} paires) | seed {seed} | lr {lr}")
-                    for ep in range(1, a.epochs + 1):
+                    for ep in range(1, epochs + 1):
                         w.model.train()
                         losses = []
                         for X, Y in batches(pairs, a.batch, rng, w.pad):
@@ -281,7 +295,10 @@ def train(a):
                             opt.zero_grad(set_to_none=True)
                             loss.backward()
                             torch.nn.utils.clip_grad_norm_(w.model.parameters(), 1.0)
+                            for g in opt.param_groups:       # warmup 5 % puis décroissance cosinus jusqu'à 10 %
+                                g["lr"] = lr_cosine(n_pas, total, lr)
                             opt.step()
+                            n_pas += 1
                             losses.append(loss.item())
                         r, _ = evaluate(w, va, a.val_eval)
                         print(f"  epoch {ep:>2} | loss {np.mean(losses):.3f} | val CER {r['cer']:.3f} | {time.time() - t0:.0f} s",
@@ -291,7 +308,7 @@ def train(a):
                             best_state = {k: v.detach().cpu().clone() for k, v in w.model.state_dict().items()}
                         else:
                             bad += 1
-                            if bad >= a.patience:
+                            if bad >= a.patience and n_pas >= a.min_steps:
                                 break
                     w.model.load_state_dict(best_state)
                     r, hyps = evaluate(w, te)
@@ -330,8 +347,9 @@ def main():
     pt.add_argument("--fractions", nargs="+", type=float, default=[1.0])
     pt.add_argument("--seeds", nargs="+", type=int, default=[42])
     pt.add_argument("--lrs", nargs="+", type=float, default=[3e-4])
-    pt.add_argument("--epochs", type=int, default=10)
-    pt.add_argument("--patience", type=int, default=2)
+    pt.add_argument("--epochs", type=int, default=15)
+    pt.add_argument("--patience", type=int, default=3)
+    pt.add_argument("--min_steps", type=int, default=300, help="jamais d'arrêt anticipé avant ce nombre de pas")
     pt.add_argument("--batch", type=int, default=32)
     pt.add_argument("--max_len", type=int, default=128)
     pt.add_argument("--val_eval", type=int, default=300, help="phrases de val décodées à chaque epoch")
