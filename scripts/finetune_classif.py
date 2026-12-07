@@ -74,11 +74,34 @@ def lire_args():
     p.add_argument("--out", default="results/finetune_results.csv")
     p.add_argument("--text_col", default="text")
     p.add_argument("--label_col", default="dialect")
+    p.add_argument("--task", default="did_madar", choices=list(TASKS),
+                   help="did_madar : dialecte DZ/MA/TN/MSA (did.parquet) ; "
+                        "sentiment_arabizi : neg/pos en arabizi (sentiment.parquet, lettres latines)")
     return p.parse_args()
 
 
-def charger_madar(path, text_col, label_col):
+# Tâches disponibles : classes, et filtre des lignes (le reste du script est identique pour toutes)
+TASKS = {
+    "did_madar": dict(classes=["DZ", "MA", "TN", "MSA"], filtre=None),
+    # sentiment en arabizi : uniquement les textes en lettres latines, classes neg / pos (neu retiré)
+    "sentiment_arabizi": dict(classes=["neg", "pos"],
+                              filtre=lambda df: df[(df["script"] == "latin") & df["label"].isin(["neg", "pos"])]),
+}
+
+
+def choisir_tache(task):
+    """Fixe les classes de la tâche (utilisées partout dans le script)."""
+    global CLASSES, LAB2ID
+    CLASSES = TASKS[task]["classes"]
+    LAB2ID = {c: i for i, c in enumerate(CLASSES)}
+
+
+def charger_madar(path, text_col, label_col, task="did_madar"):
     df = pd.read_parquet(path)
+    if TASKS[task]["filtre"] is not None:
+        df = TASKS[task]["filtre"](df)
+        print("Répartition par dialecte et source :",
+              df.groupby(["dialect", "dataset"]).size().to_dict() if "dataset" in df else "")
     split = df["split"].replace({"dev": "val"})
     parts = {}
     for nom in ["train", "val", "test"]:
@@ -87,7 +110,7 @@ def charger_madar(path, text_col, label_col):
         if y.isna().any():
             raise ValueError(f"Étiquettes inconnues dans {nom} : {d[label_col][y.isna()].unique()}")
         parts[nom] = (d[text_col].astype(str).tolist(), y.astype(int).tolist(), d["id"].astype(str).tolist())
-        print(f"{nom} : {len(d)} phrases, par classe {np.bincount(y, minlength=4).tolist()}")
+        print(f"{nom} : {len(d)} phrases, par classe {np.bincount(y, minlength=len(CLASSES)).tolist()}")
     # même test que tout le groupe : on doit voir « 792 12f738cb »
     ids = ",".join(sorted(parts["test"][2]))
     print("Empreinte du test :", len(parts["test"][2]), hashlib.md5(ids.encode()).hexdigest()[:8])
@@ -257,11 +280,13 @@ def ecrire_ligne(ligne, chemin):
     pd.DataFrame([ligne]).to_csv(chemin, mode="a", header=not os.path.exists(chemin), index=False)
 
 
-def runs_deja_faits(chemin):
-    """Clés (modèle, fraction, seed, lr) des runs complets déjà écrits dans le CSV."""
+def runs_deja_faits(chemin, task="did_madar"):
+    """Clés (modèle, fraction, seed, lr) des runs complets de CETTE tâche déjà écrits dans le CSV."""
     if not os.path.exists(chemin):
         return set()
     df = pd.read_csv(chemin)
+    if "task" in df.columns:            # un run de la tâche 1 ne doit pas faire sauter celui de la tâche 3
+        df = df[df["task"].fillna("did_madar") == task]
     if "max_eval" in df.columns:        # les tests rapides ne comptent pas
         df = df[df["max_eval"].isna()]
     return {cle_run(m, f, s, lr) for m, f, s, lr in zip(df["model"], df["train_fraction"], df["seed"], df["lr"])}
@@ -288,10 +313,16 @@ def donnees_pretrain(nom):
 
 
 if __name__ == "__main__":
+    for flux in (sys.stdout, sys.stderr):   # Windows (R9700) : éviter les erreurs d'encodage dans les logs
+        try:
+            flux.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     args = lire_args()
+    choisir_tache(args.task)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     print("Appareil :", device)
-    train, val, test = charger_madar(args.data, args.text_col, args.label_col)
+    train, val, test = charger_madar(args.data, args.text_col, args.label_col, args.task)
     commit = commit_git()
 
     if args.max_eval:   # pour les tests rapides : on garde une partie de val et test
@@ -301,7 +332,7 @@ if __name__ == "__main__":
         test = tuple([x[i] for i in it] for x in test)
         print(f"Test rapide : {len(iv)} phrases de validation, {len(it)} de test")
 
-    deja = set() if args.max_eval else runs_deja_faits(args.out)
+    deja = set() if args.max_eval else runs_deja_faits(args.out, args.task)
     if deja:
         print(f"Reprise : {len(deja)} runs déjà présents dans {args.out} seront sautés")
 
@@ -339,7 +370,7 @@ if __name__ == "__main__":
                     print(f"  → test : accuracy {acc:.3f}, F1 macro {f1:.3f}", flush=True)
                     ecrire_ligne(dict(
                         model=nom, tokenizer=getattr(tok, "name_or_path", ""), pretrain_data=donnees_pretrain(nom),
-                        task="did_madar", train_fraction=f, n_train=len(idx), seed=s, lr=lr, epochs=best_ep,
+                        task=args.task, train_fraction=f, n_train=len(idx), seed=s, lr=lr, epochs=best_ep,
                         val_accuracy=round(val_acc, 4), accuracy=round(acc, 4), f1_macro=round(f1, 4),
                         n_params=sum(p.numel() for p in model.parameters()),
                         tokens_par_phrase=round(tokens_par_phrase, 2),
