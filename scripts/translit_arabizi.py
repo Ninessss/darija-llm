@@ -311,6 +311,13 @@ def train(a):
                             if bad >= a.patience and n_pas >= a.min_steps:
                                 break
                     w.model.load_state_dict(best_state)
+                    if a.save_dir and w.kind != "hf":   # modèle de démo : même format que les checkpoints du mini-GPT
+                        os.makedirs(a.save_dir, exist_ok=True)
+                        ck = torch.load(spec.partition(":")[2], map_location="cpu", weights_only=True)
+                        torch.save({"model": best_state, "config": ck["config"], "tokenizer": ck["tokenizer"],
+                                    "tache": "translit_arabizi", "source": spec, "train_fraction": frac, "seed": seed},
+                                   os.path.join(a.save_dir, "translit_model.pt"))
+                        print(f"  modèle de démo enregistré dans {a.save_dir}/translit_model.pt")
                     r, hyps = evaluate(w, te)
                     secs = time.time() - t0
                     print(f"  -> test : CER {r['cer']:.3f} | WER {r['wer']:.3f} | exactes {r['exact']:.3f} (epoch {best_ep})")
@@ -327,6 +334,16 @@ def train(a):
                     del w, opt
                     if device == "cuda":
                         torch.cuda.empty_cache()
+
+
+def demo(a):
+    """Démo en direct : arabizi -> écriture arabe, avec le modèle enregistré et, pour comparer, les règles."""
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    w = Wrapped(f"minigpt:{a.ckpt}", device)
+    phrases = a.text or iter(lambda: input("arabizi (Entrée vide pour quitter) > "), "")
+    for t in phrases:
+        src = normalize(t)
+        print(f"{t}\n  modèle : {w.translit(src)}\n  règles : {rules_translit(src)}\n")
 
 
 def main():
@@ -356,8 +373,12 @@ def main():
     pt.add_argument("--max_test", type=int, default=2000, help="phrases de test décodées (0 = toutes)")
     pt.add_argument("--out", default=os.path.join(ROOT, "results", "translit_results.csv"))
     pt.add_argument("--pred_dir", default=os.path.join(ROOT, "runs", "translit"))
+    pt.add_argument("--save_dir", default=None, help="enregistre le modèle fine-tuné (pour la démo)")
+    pd_ = sub.add_parser("demo", help="convertir des phrases avec un modèle enregistré par --save_dir")
+    pd_.add_argument("--ckpt", required=True)
+    pd_.add_argument("--text", nargs="*", default=None, help="phrases en arabizi (sinon : mode interactif)")
     a = p.parse_args()
-    {"prepare": prepare, "rules": rules, "train": train}[a.cmd](a)
+    {"prepare": prepare, "rules": rules, "train": train, "demo": demo}[a.cmd](a)
 
 
 if __name__ == "__main__":
