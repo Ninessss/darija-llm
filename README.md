@@ -30,7 +30,7 @@ darija-llm/
 | `00_donnees.ipynb` | Préparation du corpus | Islem |
 | `01_cout_tokens.ipynb` | Exp. 1 — coût de la darija en tokens | Ammar |
 | `02_tokenizer_bpe.ipynb` | Exp. 2 — tokenizer BPE maghrébin | Ammar |
-| `03_mini_gpt.ipynb` | Exp. 3 — mini-GPT from scratch et ablations | Ammar |
+| `03_mini_gpt.ipynb` | Exp. 3 — mini-GPT from scratch et ablations | Salsabil |
 | `04_classification.ipynb` | Exp. 4 — dialecte et sentiment | Ines |
 
 ## Installation
