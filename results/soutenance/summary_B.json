@@ -1,0 +1,66 @@
+{
+  "args": {
+    "data": "/home/LLM/ammar.ali/darija-data/pretrain_multi.parquet",
+    "tokenizer": "gpt2",
+    "cache_dir": "/home/LLM/ammar.ali/darija-cache",
+    "max_eval_tokens": 1000000,
+    "block": 256,
+    "n_layer": 6,
+    "n_head": 6,
+    "n_embd": 384,
+    "dropout": 0.1,
+    "steps": 20000,
+    "batch": 64,
+    "grad_accum": 4,
+    "lr": 0.0006,
+    "wd": 0.1,
+    "clip": 1.0,
+    "eval_every": 500,
+    "ckpt_every": 1000,
+    "keep_every": 5000,
+    "max_hours": null,
+    "bench": 0,
+    "seed": 42,
+    "gpu": 1,
+    "out": "runs/pretrain_B_gpt2",
+    "n_samples": 5
+  },
+  "model": {
+    "vocab_size": 50257,
+    "block_size": 256,
+    "n_layer": 6,
+    "n_head": 6,
+    "n_embd": 384,
+    "dropout": 0.1,
+    "norm": "layer"
+  },
+  "params_total": 30044544,
+  "params_hors_embeddings": 10647552,
+  "train_tokens_disponibles": 182255444,
+  "caracteres_par_token": 1.051,
+  "tokens_vus": 327680000,
+  "passages_sur_le_corpus": 1.8,
+  "flops_pretrain_mesures": 61522134958080000,
+  "flops_pretrain_6N": 59069977067520000,
+  "val": {
+    "bpc": 2.0558989855071492,
+    "loss_par_token": 1.4886227234860048,
+    "tokens": 999999,
+    "caracteres": 1044616.7289534821,
+    "caracteres_par_token": 1.0446177735712556
+  },
+  "test": {
+    "bpc": 2.179030849864417,
+    "loss_par_token": 1.5543187617162226,
+    "tokens": 999999,
+    "caracteres": 1029083.9742907842,
+    "caracteres_par_token": 1.0290850033757877
+  },
+  "bpc_test_par_dialecte": {
+    "DZ": 2.5218,
+    "MA": 2.1679,
+    "TN": 2.6984
+  },
+  "temps_total_h": 9.28,
+  "device": "cuda:1"
+}
