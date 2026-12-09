@@ -1,0 +1,5 @@
+model,hf_id,vocab_size,n_phrases,mean_tokens_per_phrase,median_tokens_per_phrase,min_tokens,max_tokens
+gpt2,gpt2,50257,792,33.4558,30.0,5,125
+xlm_roberta,FacebookAI/xlm-roberta-base,250002,792,14.7601,13.0,5,46
+darijabert,SI2M-Lab/DarijaBERT,80000,792,10.596,10.0,4,31
+dziribert,alger-ia/dziribert,50000,792,10.9975,10.0,4,32
