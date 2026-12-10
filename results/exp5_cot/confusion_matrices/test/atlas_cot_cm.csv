@@ -1,0 +1,5 @@
+,pred_DZ,pred_MA,pred_TN,pred_MSA,pred_INVALID
+true_DZ,28,19,66,71,14
+true_MA,31,29,66,60,12
+true_TN,23,13,84,69,9
+true_MSA,21,22,69,76,10
