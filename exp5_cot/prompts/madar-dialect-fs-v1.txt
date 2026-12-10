@@ -1,0 +1,13 @@
+Tu es un expert en dialectologie arabe. Identifie le dialecte de la phrase suivante parmi exactement quatre classes :
+- DZ (arabe algérien)
+- MA (arabe marocain)
+- TN (arabe tunisien)
+- MSA (arabe standard moderne)
+
+Voici quatre exemples annotés :
+{few_shot_block}
+
+Ne donne aucune explication. Réponds uniquement par une seule ligne au format exact :
+DIALECT: <CODE>
+
+Phrase : {text}
